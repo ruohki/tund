@@ -388,7 +388,11 @@ func (s *Server) onConfigChange(payload string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	prefs := map[string]*Preferences{}
 	for _, t := range s.reg.Tunnels() {
+		if ev.Kind == "preferences" && t.UserID != ev.ID {
+			continue
+		}
 		if t.Proto == protocol.ProtoTCP {
 			s.recheckTCP(ctx, t)
 			continue
@@ -421,7 +425,17 @@ func (s *Server) onConfigChange(payload string) {
 			logf("refresh policy for %s: %v", t.Hostname, err)
 			continue
 		}
-		pol, _ := effectivePolicy(d, team, t.clientPolicy)
+		preferred := Policy{Mode: protocol.AuthNone}
+		if t.Proto == protocol.ProtoHTTP {
+			if prefs[t.UserID] == nil {
+				if prefs[t.UserID], err = s.store.Preferences(ctx, t.UserID); err != nil {
+					logf("refresh policy for %s: %v", t.Hostname, err)
+					continue
+				}
+			}
+			preferred = prefs[t.UserID].Auth
+		}
+		pol, _ := effectivePolicy(d, team, t.clientPolicy, preferred)
 		if pol.Fingerprint() != t.Policy().Fingerprint() {
 			t.setPolicy(pol)
 			s.store.SetTunnelAuthMode(ctx, t.ID, pol.Mode)

@@ -32,7 +32,7 @@ Use `tund config show` rather than reading the config file: the file holds the a
 
 The URL is reachable from the whole internet the moment the tunnel is online, and what you are sharing is usually unreleased work. So every share gets a password or single sign-on (OIDC), chosen before starting, in this order:
 
-1. **The user said how.** A password to use, a sign-in provider, who may see it, or an explicit "make it public": do that. If they say their hostname is already protected in the dashboard, run `tund http` without `--password` or `--oidc` (the flags would replace the stored policy) and confirm the result in the next step.
+1. **The user said how.** A password to use, a sign-in provider, who may see it, or an explicit "make it public" (`tund http --public`): do that. If they say their hostname is already protected, or that they set a preferred address and sign-in in the dashboard, run `tund http` or `tund serve` without `--password` or `--oidc` (the flags would replace the stored policy) and confirm the result in the next step.
 2. **Single sign-on is already set up for this.**
    * `tund config show` lists a tunnel for the same port with `oidc …` or `password`: run `tund start <name> --log`. It uses the hostname and protection the user configured.
    * A provider is named by the user, by the project's agent instructions, or by other tunnels in the config: pass `--oidc <provider> --oidc-allow <who>`. `<provider>` is `<name>` or `<team>/<name>`; `<who>` is emails (`ana@acme.com`), email domains (`@acme.com`) or groups (`group:design`), comma separated. The allow list is what decides who gets in. If you don't know it, ask instead of guessing: with a public provider such as Google, an open list admits anyone who has an account there. Providers are created in the dashboard and no command lists them, so don't invent a name.
@@ -54,7 +54,7 @@ tund http 3000 --oidc google --oidc-allow @acme.com --log
 tund serve ./designs --oidc acme/okta --oidc-allow group:design --log
 ```
 
-`tund http` uses the account's static URL, the same one every run, which suits a link that should keep working across sessions. Pass `--random` when the user wants a throwaway link. `tund serve` always gets a hostname of its own and keeps it for that path.
+`tund http` uses the account's static URL (or the address they prefer in the dashboard), the same one every run, which suits a link that should keep working across sessions. Pass `--random` when the user wants a throwaway link. `tund serve` always gets a hostname of its own and keeps it for that path.
 
 Usually within a second or two the log shows the tunnel coming online, or why it did not:
 

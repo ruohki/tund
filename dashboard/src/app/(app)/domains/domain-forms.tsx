@@ -228,36 +228,37 @@ function DnsRecords({ domain, cfg }: { domain: DomainItem; cfg: PublicConfig }) 
   );
 }
 
-function PolicyEditor({
-  domain,
+/** Mode, password and single sign-on fields of an access policy (form names mode, password, provider, allow). */
+export function AccessFields({
+  idPrefix,
+  legend,
+  publicHint = "Anyone with the address.",
+  mode,
+  onMode,
+  hasPassword,
   providers,
-  passthrough,
-  teamSso,
+  providerId,
+  allow,
 }: {
-  domain: DomainItem;
+  idPrefix: string;
+  legend: string;
+  publicHint?: string;
+  mode: string;
+  onMode: (mode: string) => void;
+  hasPassword: boolean;
   providers: Provider[];
-  passthrough: boolean;
-  teamSso?: TeamSsoNote | null;
+  providerId: string;
+  allow: string[];
 }) {
-  const [state, action, pending] = useActionState(updatePolicyAction, null);
-  const [mode, setMode] = useState(domain.authMode);
   const modes = [
-    { id: "none", label: "Public", hint: "Anyone with the address." },
+    { id: "none", label: "Public", hint: publicHint },
     { id: "password", label: "Password", hint: "Visitors enter a shared password." },
     { id: "oidc", label: "Single sign-on", hint: "Visitors log in with your identity provider." },
   ];
   return (
-    <form onSubmit={submitKeepingValues(action)} className="flex flex-col gap-4">
-      <input type="hidden" name="id" value={domain.id} />
-      {teamSso ? (
-        <p className="rounded-md border border-line bg-surface-2 px-3 py-2 text-[13px] text-ink-2">
-          The team requires sign-in with {teamSso.providerName || "its identity provider"} on all its hostnames, so Public
-          and Password don&apos;t apply here. Choose Single sign-on to use another provider or allow list for this{" "}
-          {domain.kind === "custom" ? "domain" : "hostname"}.
-        </p>
-      ) : null}
+    <>
       <fieldset>
-        <legend className="mb-2 text-[13px] font-medium text-ink">Who can open this domain</legend>
+        <legend className="mb-2 text-[13px] font-medium text-ink">{legend}</legend>
         <div className="grid gap-2 sm:grid-cols-3">
           {modes.map((m) => (
             <label
@@ -273,7 +274,7 @@ function PolicyEditor({
                   name="mode"
                   value={m.id}
                   checked={mode === m.id}
-                  onChange={() => setMode(m.id)}
+                  onChange={() => onMode(m.id)}
                   className="accent-[var(--ink)]"
                 />
                 {m.label}
@@ -286,21 +287,21 @@ function PolicyEditor({
 
       {mode === "password" ? (
         <Field
-          label={domain.hasPassword ? "New password" : "Password"}
-          htmlFor={`pw-${domain.id}`}
+          label={hasPassword ? "New password" : "Password"}
+          htmlFor={`pw-${idPrefix}`}
           hint={
-            domain.hasPassword
+            hasPassword
               ? "Leave empty to keep the current password. Scripts can send it as HTTP basic auth with any user name."
               : "Scripts can send it as HTTP basic auth with any user name."
           }
         >
           <input
-            id={`pw-${domain.id}`}
+            id={`pw-${idPrefix}`}
             name="password"
             type="password"
             autoComplete="new-password"
             minLength={6}
-            required={!domain.hasPassword}
+            required={!hasPassword}
             className={cn(inputClass, "max-w-sm")}
           />
         </Field>
@@ -309,11 +310,11 @@ function PolicyEditor({
       {mode === "oidc" ? (
         providers.length ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Identity provider" htmlFor={`prov-${domain.id}`}>
+            <Field label="Identity provider" htmlFor={`prov-${idPrefix}`}>
               <Select
-                id={`prov-${domain.id}`}
+                id={`prov-${idPrefix}`}
                 name="provider"
-                defaultValue={domain.providerId}
+                defaultValue={providerId}
                 required
                 placeholder="Choose…"
                 options={providers.map((p) => ({ value: p.id, label: `${p.name} (${p.ref})` }))}
@@ -321,13 +322,13 @@ function PolicyEditor({
             </Field>
             <Field
               label="Allowed people"
-              htmlFor={`allow-${domain.id}`}
+              htmlFor={`allow-${idPrefix}`}
               hint={ALLOW_LIST_HINT}
             >
               <input
-                id={`allow-${domain.id}`}
+                id={`allow-${idPrefix}`}
                 name="allow"
-                defaultValue={domain.allow.join(", ")}
+                defaultValue={allow.join(", ")}
                 placeholder="@company.com, alex@example.org, group:engineering"
                 className={cn(inputClass, "font-mono text-[12.5px]")}
               />
@@ -343,6 +344,43 @@ function PolicyEditor({
           </p>
         )
       ) : null}
+    </>
+  );
+}
+
+function PolicyEditor({
+  domain,
+  providers,
+  passthrough,
+  teamSso,
+}: {
+  domain: DomainItem;
+  providers: Provider[];
+  passthrough: boolean;
+  teamSso?: TeamSsoNote | null;
+}) {
+  const [state, action, pending] = useActionState(updatePolicyAction, null);
+  const [mode, setMode] = useState(domain.authMode);
+  return (
+    <form onSubmit={submitKeepingValues(action)} className="flex flex-col gap-4">
+      <input type="hidden" name="id" value={domain.id} />
+      {teamSso ? (
+        <p className="rounded-md border border-line bg-surface-2 px-3 py-2 text-[13px] text-ink-2">
+          The team requires sign-in with {teamSso.providerName || "its identity provider"} on all its hostnames, so Public
+          and Password don&apos;t apply here. Choose Single sign-on to use another provider or allow list for this{" "}
+          {domain.kind === "custom" ? "domain" : "hostname"}.
+        </p>
+      ) : null}
+      <AccessFields
+        idPrefix={domain.id}
+        legend="Who can open this domain"
+        mode={mode}
+        onMode={setMode}
+        hasPassword={domain.hasPassword}
+        providers={providers}
+        providerId={domain.providerId}
+        allow={domain.allow}
+      />
 
       <div className="flex flex-wrap items-center gap-3">
         <SubmitButton size="sm" pendingText="Saving…" pending={pending} disabled={mode === "oidc" && providers.length === 0}>

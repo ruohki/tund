@@ -103,6 +103,7 @@ func TestValidateHandler(t *testing.T) {
 			s.Subdomain, s.AllowIPs, s.RestartOnExpiry = "files", []string{"203.0.113.7"}, true
 		}),
 		with(func(s *TunnelSpec) { s.LocalAddr = "https://file-share:443" }),
+		with(func(s *TunnelSpec) { s.Auth = nil }), // the dashboard's settings; see refuseUnprotected
 	}
 	for _, s := range good {
 		if err := s.Validate(); err != nil {
@@ -110,7 +111,6 @@ func TestValidateHandler(t *testing.T) {
 		}
 	}
 	bad := map[string]TunnelSpec{
-		"no auth":         with(func(s *TunnelSpec) { s.Auth = nil }),
 		"auth none":       with(func(s *TunnelSpec) { s.Auth = &protocol.Auth{Mode: protocol.AuthNone} }),
 		"empty auth mode": with(func(s *TunnelSpec) { s.Auth = &protocol.Auth{Password: "correct-horse"} }),
 		"tcp":             with(func(s *TunnelSpec) { s.Proto = "tcp" }),

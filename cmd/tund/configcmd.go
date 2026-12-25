@@ -173,6 +173,8 @@ func describeTunnel(name string, t *client.TunnelConfig) string {
 			parts = append(parts, "password")
 		case t.Auth.OIDC != "":
 			parts = append(parts, "oidc "+t.Auth.OIDC)
+		case t.Auth.Public:
+			parts = append(parts, "public")
 		}
 	}
 	return name + " (" + strings.Join(parts, ", ") + ")"

@@ -112,7 +112,9 @@ func suggested(t *testing.T, line, prefix string) string {
 	return pw
 }
 
-func TestServeNeedsAuth(t *testing.T) {
+// TestServeAccessHint: without auth flags the dashboard's access settings
+// apply, and the share knows a command to suggest when there are none.
+func TestServeAccessHint(t *testing.T) {
 	home := testHome(t, map[string]string{"share/a.txt": "a", "Q3 Assets/a.txt": "a", "it's/a.txt": "a"})
 	t.Chdir(home)
 	quoted := map[string]string{"share": "share", "./share/": "./share/", "Q3 Assets": "'Q3 Assets'", "it's": `'it'\''s'`}
@@ -121,26 +123,21 @@ func TestServeNeedsAuth(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for path, q := range quoted {
-		_, err := checkServe(path, serveFlags{})
-		// Each explanation has a line of its own: cmd.exe, and zsh by
-		// default, pass a trailing # comment on as arguments.
-		lines := strings.Split(fmt.Sprint(err), "\n")
-		if len(lines) != 6 || lines[0] != "tund serve needs --password or --oidc: shared files are never public" || lines[1] != "" ||
-			lines[2] != "Share it with this random password, or your own:" ||
-			lines[4] != "Or let visitors sign in with an OIDC provider from the dashboard:" ||
-			lines[5] != "  tund serve "+q+" --oidc <provider> --oidc-allow @example.com" {
-			t.Errorf("checkServe(%q) = %v", path, err)
+		sh, err := checkServe(path, serveFlags{})
+		if err != nil || sh.spec.Auth != nil || !sh.spec.Random {
+			t.Errorf("checkServe(%q) = %+v, %v", path, sh.spec, err)
 			continue
 		}
-		pw := suggested(t, lines[3], "  tund serve "+q+" --password ")
+		cmd, _, _ := strings.Cut(sh.spec.AccessHint, ", or choose a preferred sign-in in the dashboard")
+		pw := suggested(t, cmd, "share it with a password: tund serve "+q+" --password ")
 		if seen[pw] {
 			t.Errorf("password %q suggested twice", pw)
 		}
 		seen[pw] = true
 	}
 	// An allow list alone protects nothing.
-	if _, err := checkServe("share", serveFlags{allow: []string{"@example.com"}}); err == nil || !strings.HasPrefix(err.Error(), "tund serve needs --password or --oidc") {
-		t.Errorf("--oidc-allow only: %v", err)
+	if _, err := checkServe("share", serveFlags{allow: []string{"@example.com"}}); err == nil {
+		t.Error("--oidc-allow only: no error")
 	}
 }
 
@@ -310,6 +307,11 @@ func TestServeSpec(t *testing.T) {
 				RestartOnExpiry: true, Notes: readOnly}, ""},
 		{dir, serveFlags{password: "s3cret-share", domain: "Files.Example.com"},
 			client.TunnelSpec{Name: "serve-q3-assets-final", Display: shown, Hostname: "files.example.com", Auth: pw, Notes: readOnly}, ""},
+		// Without auth flags, a named hostname's own access settings apply.
+		{dir, serveFlags{domain: "files.example.com"},
+			client.TunnelSpec{Name: "serve-q3-assets-final", Display: shown, Hostname: "files.example.com", Notes: readOnly}, ""},
+		{dir, serveFlags{subdomain: "files"},
+			client.TunnelSpec{Name: "serve-q3-assets-final", Display: shown, Subdomain: "files", Notes: readOnly}, ""},
 		{dir, serveFlags{password: "s3cret-share", domain: "files.example.com", pin: true},
 			client.TunnelSpec{Name: "serve-q3-assets-final", Display: shown, Hostname: "files.example.com", Auth: pw, Pin: true, Notes: readOnly}, ""},
 		{dir, serveFlags{password: "s3cret-share", random: true},
@@ -328,8 +330,12 @@ func TestServeSpec(t *testing.T) {
 			continue
 		}
 		c.want.LocalAddr = "http://file-share"
+		if (sh.spec.AccessHint != "") != (c.want.Auth == nil) {
+			t.Errorf("checkServe(%s, %+v): hint %q", c.path, c.f, sh.spec.AccessHint)
+		}
+		sh.spec.AccessHint = "" // see TestServeAccessHint
 		if !reflect.DeepEqual(sh.spec, c.want) {
-			t.Errorf("checkServe(%s, %+v) =\n%+v auth %+v\nwant\n%+v auth %+v", c.path, c.f, sh.spec, *sh.spec.Auth, c.want, *c.want.Auth)
+			t.Errorf("checkServe(%s, %+v) =\n%+v auth %+v\nwant\n%+v auth %+v", c.path, c.f, sh.spec, sh.spec.Auth, c.want, c.want.Auth)
 		}
 		if sh.warning != c.warning {
 			t.Errorf("checkServe(%s, %+v) warns %q, want %q", c.path, c.f, sh.warning, c.warning)
@@ -420,7 +426,6 @@ func TestServeCommandChecksFirst(t *testing.T) {
 		{[]string{"serve"}, "name the file or folder to share, e.g. tund serve ./to-share --password "},
 		{[]string{"serve", ""}, "name the file or folder to share, e.g. tund serve ./to-share --password "},
 		{[]string{"serve", "a", "b"}, "share one file or folder at a time, not 2: put the files in a folder (and quote paths with spaces)"},
-		{[]string{"serve", "share"}, "tund serve needs --password or --oidc: shared files are never public"},
 		{[]string{"serve", "share", "--oidc", "google"}, "--oidc needs --oidc-allow: "},
 		{[]string{"serve", "share/report.pdf", "--upload"}, "--upload needs a folder: "},
 		{[]string{"serve", ".", "--password", "s3cret-share"}, "refusing to share your home folder (~)"},
@@ -729,5 +734,49 @@ func TestServeShare(t *testing.T) {
 		}
 	default:
 		t.Error("no share opened")
+	}
+}
+
+// TestServeHostnameAccess shares on a named hostname without auth flags: its
+// access settings on the server decide whether the share starts.
+func TestServeHostnameAccess(t *testing.T) {
+	home := testHome(t, map[string]string{"share/a.txt": "a"})
+	f := serveFlags{domain: "files.example.com"}
+	for _, mode := range []string{protocol.AuthOIDC, protocol.AuthPassword, protocol.AuthNone, ""} {
+		sh, err := checkServe(filepath.Join(home, "share"), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binds := make(chan protocol.Message, 1)
+		url, bound := fakeEdge(t, func(m protocol.Message) protocol.Message {
+			binds <- m
+			return protocol.Message{Type: protocol.TypeBound, ID: m.ID, URL: "https://files.example.com", AuthMode: mode}
+		})
+		g := &globals{server: url, authtoken: "tund_test", configPath: filepath.Join(t.TempDir(), "tund.yml"), logMode: true}
+		display, out := logDisplay(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		done := make(chan error, 1)
+		go func() { done <- serveShare(ctx, g, f, sh, display) }()
+		if mode == protocol.AuthOIDC || mode == protocol.AuthPassword {
+			select {
+			case <-bound:
+				out.wait(t, "tunnel online .*auth="+mode+".*")
+			case err := <-done:
+				t.Fatalf("mode %q: serveShare = %v", mode, err)
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("mode %q: serveShare = %v", mode, err)
+			}
+		} else {
+			if err := <-done; err == nil || err.Error() != "no tunnel could be started" {
+				t.Errorf("mode %q: serveShare = %v", mode, err)
+			}
+			out.wait(t, ".*refusing to serve files; share it with a password: tund serve .*")
+			cancel()
+		}
+		if m := <-binds; m.Bind == nil || m.Bind.Hostname != "files.example.com" || m.Bind.Auth != nil || m.Bind.Random {
+			t.Errorf("mode %q: bind = %+v", mode, m.Bind)
+		}
 	}
 }

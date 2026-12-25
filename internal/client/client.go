@@ -53,8 +53,12 @@ type TunnelSpec struct {
 	// an in-process HTTP/1.1 server instead of being piped to LocalAddr,
 	// which is then only the label the server stores and shows (still an
 	// http(s) URL; never private data such as a local path). Needs Auth with
-	// a password or OIDC. The client never closes it.
+	// a password or OIDC, or none to use the access settings in the
+	// dashboard. The client never closes it.
 	Handler http.Handler
+	// AccessHint says how to protect a Handler tunnel, for the error when the
+	// server put nothing in front of it.
+	AccessHint string
 	// Display replaces LocalAddr in this client's output (terminal, events);
 	// for a Handler it also keys the remembered random hostname.
 	Display string
@@ -676,6 +680,9 @@ func unprotectedHandler(t *tunnel, m protocol.Message) bool {
 func (c *Client) refuseUnprotected(ctl *protocol.Control, t *tunnel, publicURL string) tunnelView {
 	c.mu.Lock()
 	t.status, t.err = statusFailed, "the server did not protect "+publicURL+" with a password or single sign-on; refusing to serve files"
+	if t.spec.AccessHint != "" {
+		t.err += "; " + t.spec.AccessHint
+	}
 	v := c.view(t)
 	c.mu.Unlock()
 	// A broken connection shows up in the session loop.

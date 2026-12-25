@@ -92,6 +92,8 @@ type AuthConfig struct {
 	Password string   `yaml:"password,omitempty"`
 	OIDC     string   `yaml:"oidc,omitempty"`
 	Allow    []string `yaml:"allow,omitempty"`
+	// Public asks for no access policy, whatever the dashboard says.
+	Public bool `yaml:"public,omitempty"`
 }
 
 // DefaultConfigPath is ~/.config/tund/tund.yml (or $XDG_CONFIG_HOME) on Unix
@@ -273,7 +275,12 @@ func (t *TunnelConfig) specIn(name, baseDir string) (TunnelSpec, error) {
 	if spec.AllowIPs, err = NormalizeAllowIPs(t.AllowIPs); err != nil {
 		return TunnelSpec{}, fmt.Errorf("tunnel %q: %w", name, err)
 	}
-	if t.Auth != nil {
+	if t.Auth != nil && t.Auth.Public {
+		if t.Auth.Password != "" || t.Auth.OIDC != "" || len(t.Auth.Allow) > 0 {
+			return TunnelSpec{}, fmt.Errorf("tunnel %q: public cannot be combined with a password or OIDC", name)
+		}
+		spec.Auth = &protocol.Auth{Mode: protocol.AuthNone}
+	} else if t.Auth != nil {
 		if spec.Auth, err = BuildAuth(t.Auth.Password, t.Auth.OIDC, t.Auth.Allow); err != nil {
 			return TunnelSpec{}, fmt.Errorf("tunnel %q: %w", name, err)
 		}

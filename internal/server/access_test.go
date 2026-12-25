@@ -109,9 +109,34 @@ func TestEffectivePolicyTeamSSO(t *testing.T) {
 		{"personal hostname with flags", nil, nil, client, *client, false},
 	}
 	for _, c := range cases {
-		got, enforced := effectivePolicy(c.d, c.team, c.client)
+		got, enforced := effectivePolicy(c.d, c.team, c.client, Policy{Mode: "none"})
 		if got.Fingerprint() != c.want.Fingerprint() || enforced != c.enforced {
 			t.Errorf("%s: got %+v (enforced %v), want %+v (enforced %v)", c.name, got, enforced, c.want, c.enforced)
+		}
+	}
+}
+
+func TestEffectivePolicyPreferred(t *testing.T) {
+	pref := Policy{Mode: "oidc", ProviderID: "mine", Allow: []string{"@me.com"}}
+	team := &TeamSSO{Required: true, ProviderID: "team-idp"}
+	public := &Policy{Mode: "none"}
+	pw := &Domain{AuthMode: "password", AuthPasswordHash: "h"}
+	for _, c := range []struct {
+		name   string
+		d      *Domain
+		team   *TeamSSO
+		client *Policy
+		want   Policy
+	}{
+		{"no domain row", nil, nil, nil, pref},
+		{"domain without settings", &Domain{AuthMode: "none"}, nil, nil, pref},
+		{"domain with settings", pw, nil, nil, domainPolicy(pw)},
+		{"domain whose provider is gone stays closed", &Domain{AuthMode: "oidc"}, nil, nil, Policy{Mode: "oidc"}},
+		{"--public", nil, nil, public, *public},
+		{"team requires sign-in", &Domain{TeamID: "t", AuthMode: "none"}, team, public, Policy{Mode: "oidc", ProviderID: "team-idp"}},
+	} {
+		if got, _ := effectivePolicy(c.d, c.team, c.client, pref); got.Fingerprint() != c.want.Fingerprint() {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
 	}
 }
@@ -335,7 +360,7 @@ func TestTeamSSOPostgres(t *testing.T) {
 	if err != nil || !sso.Required || sso.ProviderID != "" {
 		t.Fatalf("provider deleted: %+v, %v", sso, err)
 	}
-	if pol, _ := effectivePolicy(&Domain{TeamID: teamID, AuthMode: "none"}, sso, nil); pol.Mode != "oidc" || pol.ProviderID != "" {
+	if pol, _ := effectivePolicy(&Domain{TeamID: teamID, AuthMode: "none"}, sso, nil, Policy{Mode: "none"}); pol.Mode != "oidc" || pol.ProviderID != "" {
 		t.Fatalf("must fail closed, got %+v", pol)
 	}
 	if sso, err := st.TeamSSO(ctx, "00000000-0000-0000-0000-000000000000"); err != nil || sso != nil {

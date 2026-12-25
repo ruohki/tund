@@ -39,7 +39,9 @@ and download files. A single file gets a download page.
 
 Shared files are never public: pass --password, or --oidc with --oidc-allow
 to let visitors sign in with an OIDC provider from the dashboard
-(--oidc-allow '*' lets in anyone who can sign in there). tund serves the
+(--oidc-allow '*' lets in anyone who can sign in there). Without them the
+password or single sign-on from the dashboard applies: the hostname's, or
+your preferred one. tund refuses to share if there is none. tund serves the
 files itself; nothing listens on a local port.
 
 Visitors can't change anything unless you pass --upload (folders only).
@@ -52,7 +54,8 @@ TLS keys, cloud credentials, password stores, .git folders and the like.
 tund refuses to share / or your home folder.
 
 A share gets a random hostname, which tund remembers for its path; use
---subdomain or --domain for a fixed one, and add --pin to keep it as a
+--subdomain or --domain for a fixed one (if you prefer a wildcard domain in
+the dashboard, the random hostname is under that), and add --pin to keep it as a
 static hostname of your account. Transfers show up in the inspector like
 any other request, and the first part of each file is recorded there.
 
@@ -70,6 +73,7 @@ with -C: send the whole file again.`,
   tund serve ~/inbox --upload --password s3cret-share    # visitors can also upload files
   tund serve ./photos --oidc google --oidc-allow @example.com
   tund serve ./team --oidc acme/okta --oidc-allow '*'    # anyone who can sign in to acme/okta
+  tund serve ./share                                     # with the sign-in you prefer in the dashboard
   tund serve ./share --subdomain files --pin --password s3cret-share   # keep https://files.<base domain>`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			switch {
@@ -93,8 +97,8 @@ with -C: send the whole file again.`,
 	}
 	fl := cmd.Flags()
 	fl.BoolVar(&f.upload, "upload", false, "let visitors upload files into the folder and its subfolders (folders only; existing files are never replaced)")
-	fl.StringVar(&f.password, "password", "", "visitors must enter this password, at least 8 characters (this or --oidc is required)")
-	fl.StringVar(&f.oidc, "oidc", "", "visitors sign in with an OIDC provider from the dashboard: <provider> or <team>/<provider> (this or --password is required)")
+	fl.StringVar(&f.password, "password", "", "visitors must enter this password, at least 8 characters (default: the access settings in the dashboard)")
+	fl.StringVar(&f.oidc, "oidc", "", "visitors sign in with an OIDC provider from the dashboard: <provider> or <team>/<provider> (default: the access settings in the dashboard)")
 	fl.StringSliceVar(&f.allow, "oidc-allow", nil, "who may open the share with --oidc: emails (a@b.com), domains (@b.com), groups (group:admins) or '*' for anyone who can sign in; repeatable or comma separated")
 	fl.StringVar(&f.name, "name", "", "tunnel name shown in the dashboard (default serve-<file or folder name>)")
 	fl.StringVar(&f.subdomain, "subdomain", "", "subdomain of the server's base domain")
@@ -130,24 +134,21 @@ func checkServe(path string, f serveFlags) (share, error) {
 	if f.upload && !root.Dir {
 		return share{}, fmt.Errorf("--upload needs a folder: visitors can only download a single shared file (%s)\n\nTo collect files, share a folder:\n  tund serve ./inbox --upload --password %s", client.Printable(root.Name), client.RandomPassword())
 	}
-	if f.password == "" && f.oidc == "" {
-		// The explanations get lines of their own: a trailing # comment
-		// is passed on as arguments by cmd.exe, and by zsh unless
-		// interactive_comments is set (it isn't by default).
-		p := shellQuote(path)
-		return share{}, fmt.Errorf("tund serve needs --password or --oidc: shared files are never public\n\nShare it with this random password, or your own:\n  tund serve %s --password %s\nOr let visitors sign in with an OIDC provider from the dashboard:\n  tund serve %s --oidc <provider> --oidc-allow @example.com", p, client.RandomPassword(), p)
-	}
+	sub, domain := strings.ToLower(strings.TrimSpace(f.subdomain)), strings.ToLower(strings.TrimSpace(f.domain))
 	auth, err := client.BuildAuth(f.password, f.oidc, f.allow)
 	if err != nil {
 		return share{}, err
 	}
-	for i, a := range auth.Allow {
-		if a == "'*'" || a == `"*"` {
-			auth.Allow[i] = "*" // cmd.exe passes the quotes on
+	if auth != nil {
+		for i, a := range auth.Allow {
+			if a == "'*'" || a == `"*"` {
+				auth.Allow[i] = "*" // cmd.exe passes the quotes on
+			}
 		}
 	}
 	anyone := false
 	switch {
+	case auth == nil: // the access settings in the dashboard decide, see below
 	case auth.Mode == protocol.AuthPassword && utf8.RuneCountInString(auth.Password) < 8:
 		return share{}, errors.New("use a password with at least 8 characters (or omit --password to get a suggested one)")
 	case auth.Mode == protocol.AuthOIDC && len(auth.Allow) == 0:
@@ -158,7 +159,6 @@ func checkServe(path string, f serveFlags) (share, error) {
 		}
 		auth.Allow, anyone = nil, true // an empty allow list admits everyone
 	}
-	sub, domain := strings.ToLower(strings.TrimSpace(f.subdomain)), strings.ToLower(strings.TrimSpace(f.domain))
 	if sub != "" && domain != "" {
 		return share{}, errors.New("use either --subdomain or --domain, not both")
 	}
@@ -183,6 +183,12 @@ func checkServe(path string, f serveFlags) (share, error) {
 		AllowIPs: f.allowIPs,
 
 		RestartOnExpiry: f.restart,
+	}
+	if auth == nil {
+		// The server applies what the dashboard says for the hostname or the
+		// account; the client refuses to serve when that is nothing.
+		spec.AccessHint = "share it with a password: tund serve " + shellQuote(path) + " --password " + client.RandomPassword() +
+			", or choose a preferred sign-in in the dashboard under Domains"
 	}
 	switch {
 	case !root.Dir:

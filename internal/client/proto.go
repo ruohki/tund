@@ -149,7 +149,9 @@ func (s TunnelSpec) validateHandler() error {
 	switch {
 	case s.proto() != protocol.ProtoHTTP:
 		return errors.New("a tunnel served in-process (Handler) must be an http tunnel")
-	case s.Auth == nil || (s.Auth.Mode != protocol.AuthPassword && s.Auth.Mode != protocol.AuthOIDC):
+	// Without Auth the access settings in the dashboard apply (the hostname's
+	// or the account's); refuseUnprotected stops the tunnel if there are none.
+	case s.Auth != nil && s.Auth.Mode != protocol.AuthPassword && s.Auth.Mode != protocol.AuthOIDC:
 		return errors.New("a tunnel served in-process (Handler) needs a password or OIDC: it is never public")
 	case s.Rules != nil:
 		return errors.New("traffic rules (headers, CORS, rate limit, routes) don't apply to a tunnel served in-process (Handler)")

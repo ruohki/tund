@@ -8,9 +8,11 @@ import { serverAddresses } from "@/lib/servers";
 import { loadDomainItems, myTeamDomains } from "@/lib/domain-items";
 import { domainUsage } from "@/lib/static-hostnames";
 import { providerOptions } from "@/lib/teams";
+import { loadTunnelPreferences, preferredDomainOptions } from "@/lib/tunnel-preferences";
 import { listTcpReservations, tcpConfig } from "@/lib/tcp";
 import { Badge, EmptyState, PageHeader, Panel } from "@/components/ui";
 import { AddCustomDomainForm, DomainRow, StaticHostnameForms } from "./domain-forms";
+import { TunnelPreferencesForm } from "./preferences-form";
 import { ReserveTcpForm, TcpPortRow } from "./tcp-ports";
 
 export const metadata: Metadata = { title: "Domains" };
@@ -40,6 +42,8 @@ export default async function DomainsPage() {
     customDomainsEnabled(user),
     passthroughEnabled(user),
   ]);
+  const preferable = await preferredDomainOptions(user.id);
+  const prefs = await loadTunnelPreferences(user.id, preferable);
   // Static TCP ports only for accounts that may open TCP tunnels.
   const tcp = passthroughOn ? tcpRange : null;
   cfg.passthrough = passthroughOn;
@@ -64,6 +68,29 @@ export default async function DomainsPage() {
       />
 
       <Panel
+        id="preferences"
+        title="Preferred address and sign-in"
+        description={
+          <>
+            What <code className="font-mono text-[12.5px] text-ink-2">tund http 3000</code> and{" "}
+            <code className="font-mono text-[12.5px] text-ink-2">tund serve ./folder</code> use when you don&apos;t say
+            otherwise. Shared folders always get a random name.
+          </>
+        }
+        className="mb-6"
+      >
+        <div className="p-4">
+          <TunnelPreferencesForm
+            prefs={prefs}
+            domains={preferable}
+            providers={provs}
+            baseDomain={cfg.baseDomain}
+            defaultHostname={statics.find((d) => d.isDefault)?.hostname ?? null}
+          />
+        </div>
+      </Panel>
+
+      <Panel
         title={
           <>
             Static hostnames <span className="font-mono text-[13px] font-normal text-muted">*.{cfg.baseDomain}</span>
@@ -72,7 +99,7 @@ export default async function DomainsPage() {
         description={
           <>
             Names that belong to your account. <code className="font-mono text-[12.5px] text-ink-2">tund http 3000</code>{" "}
-            uses your default every time; pick another with <code className="font-mono text-[12.5px] text-ink-2">--subdomain</code>.
+            {prefs.address === "static" ? "uses your default every time" : "uses the preferred address above"}; pick another with <code className="font-mono text-[12.5px] text-ink-2">--subdomain</code>.
           </>
         }
         actions={

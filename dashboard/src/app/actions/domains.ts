@@ -10,9 +10,9 @@ import { config } from "@/lib/config";
 import { db } from "@/lib/db";
 import { checkRouting, checkTxt, challengeName, type RoutingStatus } from "@/lib/dnscheck";
 import { serverAddresses } from "@/lib/servers";
-import { hashPassword } from "@/lib/password";
+import { policyFromForm } from "@/lib/access-policy";
 import { isUuid } from "@/lib/requests";
-import { checkCustomHostname, parseAllowList } from "@/lib/validate";
+import { checkCustomHostname } from "@/lib/validate";
 import {
   domainChanged,
   lockAndCheckLimit,
@@ -210,39 +210,15 @@ export async function updatePolicyAction(_: FormState, fd: FormData): Promise<Fo
   const { d, owner } = found;
   const id = d.id;
 
-  const mode = String(fd.get("mode") ?? "none");
-  if (mode === "none") {
-    await db()`
-      update domains set auth_mode = 'none', auth_password_hash = null, auth_oidc_provider_id = null, auth_oidc_allow = '{}'
-      where id = ${id}`;
-  } else if (mode === "password") {
-    const password = String(fd.get("password") ?? "");
-    if (!password && !d.auth_password_hash) return { error: "Set a password visitors will need to enter." };
-    if (password && password.length < 6) return { error: "Use at least 6 characters for the visitor password." };
-    const hash = password ? await hashPassword(password) : d.auth_password_hash;
-    await db()`
-      update domains set auth_mode = 'password', auth_password_hash = ${hash}, auth_oidc_provider_id = null, auth_oidc_allow = '{}'
-      where id = ${id}`;
-  } else if (mode === "oidc") {
-    const providerId = String(fd.get("provider") ?? "");
-    if (!isUuid(providerId)) return { error: "Choose an identity provider." };
-    // Team domains may only use that team's providers; personal ones the user's own and their teams'.
-    const options = await providerOptions(user.id, owner.teamId);
-    if (!options.some((o) => o.id === providerId)) return { error: "That identity provider isn't available for this domain." };
-    const allow = parseAllowList(String(fd.get("allow") ?? ""));
-    if (allow.error) return { error: allow.error };
-    await db()`
-      update domains set auth_mode = 'oidc', auth_password_hash = null, auth_oidc_provider_id = ${providerId},
-        auth_oidc_allow = ${allow.entries}
-      where id = ${id}`;
-  } else {
-    return { error: "Unknown access mode." };
-  }
+  // Team domains may only use that team's providers; personal ones the user's own and their teams'.
+  const policy = await policyFromForm(fd, d.auth_password_hash, () => providerOptions(user.id, owner.teamId));
+  if (typeof policy === "string") return { error: policy };
+  await db()`update domains set ${db()(policy)} where id = ${id}`;
   await changed(id, owner);
   refresh();
   return {
     ok:
-      mode === "none"
+      policy.auth_mode === "none"
         ? "Anyone with the address can reach this domain."
         : "Saved. Visitors who already signed in will be asked again.",
   };

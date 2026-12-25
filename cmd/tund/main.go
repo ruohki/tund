@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"tund/internal/client"
+	"tund/internal/protocol"
 )
 
 func main() {
@@ -129,7 +130,7 @@ func newHTTPCmd(g *globals) *cobra.Command {
 	var (
 		name, subdomain, domain, hostHeader, password, oidc string
 		allow, allowIPs                                     []string
-		pin, random, restart, pool                          bool
+		pin, random, restart, pool, public                  bool
 		rules                                               client.RuleOptions
 	)
 	cmd := &cobra.Command{
@@ -142,6 +143,9 @@ The first time you run it, tund opens your browser to log you in.
 By default you get your account's static URL: the same hostname every time,
 on any machine (it is created on first use). Use --random for a one-off URL,
 or --subdomain myapp --pin to claim another static hostname and keep it.
+In the dashboard under Domains you can prefer another address, such as your
+team's domain, and a sign-in for visitors: tunnels started without options
+for them use those. --public skips the sign-in.
 
 With --password or --oidc, visitors must sign in first and your app receives
 who they are in request headers: X-Tund-Auth (oidc|password) and, for OIDC,
@@ -179,6 +183,12 @@ X-Tund-* headers sent by visitors, so your app can trust them.`,
 			if err != nil {
 				return err
 			}
+			if public {
+				if auth != nil {
+					return errors.New("--public cannot be combined with --password or --oidc")
+				}
+				auth = &protocol.Auth{Mode: protocol.AuthNone}
+			}
 			r, err := client.BuildRules(rules)
 			if err != nil {
 				return err
@@ -209,9 +219,10 @@ X-Tund-* headers sent by visitors, so your app can trust them.`,
 	f.StringVar(&subdomain, "subdomain", "", "subdomain of the server's base domain")
 	f.StringVar(&domain, "domain", "", "full hostname, e.g. a custom domain verified in the dashboard")
 	f.BoolVar(&pin, "pin", false, "keep the resulting hostname as a static hostname of your account")
-	f.BoolVar(&random, "random", false, "use a one-off random hostname instead of your static one")
+	f.BoolVar(&random, "random", false, "use a random hostname instead of your static or preferred one (under your preferred domain if that is a wildcard)")
 	f.StringVar(&hostHeader, "host-header", "", `Host header sent upstream: "preserve" (default), "rewrite" or a literal value`)
 	f.StringVar(&password, "password", "", "protect the URL with a password")
+	f.BoolVar(&public, "public", false, "no password or sign-in, even if the dashboard sets one for the hostname or your account (a team's required single sign-on still applies)")
 	f.StringVar(&oidc, "oidc", "", "protect the URL with an OIDC provider from the dashboard: <provider> or <team>/<provider>")
 	f.StringSliceVar(&allow, "oidc-allow", nil, "who may pass OIDC: emails (a@b.com), domains (@b.com) or groups (group:admins); repeatable or comma separated")
 	addAllowIPFlag(f, &allowIPs)

@@ -314,6 +314,12 @@ func (as *AgentSession) createTunnel(ctx context.Context, m protocol.Message) (*
 
 	var warning string
 	var domain *Domain
+	pref := &Preferences{Address: addressStatic}
+	if proto == protocol.ProtoHTTP {
+		if pref, err = s.store.Preferences(ctx, acct.UserID); err != nil {
+			return nil, "", err
+		}
+	}
 	if proto == protocol.ProtoTCP {
 		// Same per-account lock as hostnames: concurrent binds must not race
 		// for the account's reserved ports.
@@ -346,7 +352,7 @@ func (as *AgentSession) createTunnel(ctx context.Context, m protocol.Message) (*
 		// Choosing a default/remembered hostname and claiming it must not race
 		// with the other binds of the same account (tund start --all).
 		unlock := s.lockUser(acct.UserID)
-		domain, err = s.claimHostname(ctx, acct, b, t)
+		domain, err = s.claimHostname(ctx, acct, b, t, pref)
 		unlock()
 		if err != nil {
 			return nil, "", err
@@ -368,7 +374,9 @@ func (as *AgentSession) createTunnel(ctx context.Context, m protocol.Message) (*
 		if !usable {
 			domain = nil // someone else's static hostname: no policy, not static for us
 		}
-		t.Static = domain != nil && domain.Kind == "subdomain"
+		// The preferred hostname is chosen here every time too, so clients
+		// needn't remember its label.
+		t.Static = domain != nil && (domain.Kind == "subdomain" || t.Hostname == pref.Hostname)
 		if domain != nil {
 			t.TeamID = domain.TeamID
 		}
@@ -399,7 +407,7 @@ func (as *AgentSession) createTunnel(ctx context.Context, m protocol.Message) (*
 		}
 		client, err := s.clientPolicy(ctx, acct.UserID, b.Auth)
 		var enforced bool
-		pol, enforced = effectivePolicy(domain, team, client)
+		pol, enforced = effectivePolicy(domain, team, client, pref.Auth)
 		switch {
 		case enforced && b.Auth != nil && b.Auth.Mode != "" && (client == nil || client.Fingerprint() != pol.Fingerprint()):
 			// The flags don't count here, so neither do their errors.
@@ -537,7 +545,7 @@ func (s *Server) lockUser(userID string) func() {
 
 // claimHostname resolves the hostname for a bind (see "Bind resolution" in
 // docs/SPEC.md), claims it in the registry and returns the governing domain row.
-func (s *Server) claimHostname(ctx context.Context, acct Account, b *protocol.Bind, t *Tunnel) (*Domain, error) {
+func (s *Server) claimHostname(ctx context.Context, acct Account, b *protocol.Bind, t *Tunnel, pref *Preferences) (*Domain, error) {
 	explicit := b.Hostname != "" || (b.Subdomain != "" && !b.Auto)
 	if b.Random && explicit {
 		return nil, bindError("a random hostname cannot be combined with --subdomain or --domain")
@@ -551,8 +559,15 @@ func (s *Server) claimHostname(ctx context.Context, acct Account, b *protocol.Bi
 		return d, s.claim(t, acct)
 	}
 
+	if pref.Address == addressDomain {
+		if d, claimed, err := s.claimPreferred(ctx, acct, b, t, pref); claimed || err != nil {
+			return d, err
+		}
+	}
+
 	// Opportunistic choices: take the first that is free, otherwise move on.
-	if !b.Random {
+	// A pool needs a fixed name even when the account prefers random ones.
+	if !b.Random && (pref.Address != addressRandom || b.Pool) {
 		d, err := s.store.DefaultStatic(ctx, acct.UserID)
 		switch {
 		case err == nil:
@@ -904,8 +919,9 @@ func (s *Server) teamSSO(ctx context.Context, d *Domain) (*TeamSSO, error) {
 
 // effectivePolicy picks a tunnel's access policy: single sign-on its team
 // requires beats the client's flags (client), which beat the domain's own
-// settings. enforced reports that the team decided.
-func effectivePolicy(d *Domain, team *TeamSSO, client *Policy) (pol Policy, enforced bool) {
+// settings; without any of them the account's preferred policy applies.
+// enforced reports that the team decided.
+func effectivePolicy(d *Domain, team *TeamSSO, client *Policy, preferred Policy) (pol Policy, enforced bool) {
 	if d != nil && team != nil && team.Required {
 		if d.AuthMode == protocol.AuthOIDC && d.AuthOIDCProviderID != "" {
 			// The domain's own single sign-on settings refine the team's.
@@ -917,7 +933,10 @@ func effectivePolicy(d *Domain, team *TeamSSO, client *Policy) (pol Policy, enfo
 	if client != nil {
 		return *client, false
 	}
-	return domainPolicy(d), false
+	if pol := domainPolicy(d); pol.Mode != protocol.AuthNone {
+		return pol, false
+	}
+	return preferred, false
 }
 
 // authFlag names the client's auth option in messages.

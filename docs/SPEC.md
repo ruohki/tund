@@ -97,7 +97,7 @@ All requests need `Authorization: Bearer $TUND_INTERNAL_SECRET`. JSON in, JSON o
 * `subdomain` set → allowed if valid, not reserved by another user, not in use by another online tunnel. If the user owns a `domains` row for it, that row's access policy applies.
 * `hostname` set → must be a verified domain of this user (exact, or a label under a wildcard domain of this user), or a subdomain of the base domain (treated like `subdomain`). One label under a previous base domain (`TUND_PREVIOUS_BASE_DOMAINS`) counts as the same label under the base.
 * `host_header`: `""`/`preserve` (public host), `rewrite` (host of local_addr), anything else = literal value.
-* `auth` (optional, overrides the domain policy unless the hostname's team requires single sign-on, see "Teams"): `{"mode":"password","password":"..."}` or `{"mode":"oidc","provider":"<slug>","allow":["a@b.com","@b.com"]}`.
+* `auth` (optional, overrides the domain policy unless the hostname's team requires single sign-on, see "Teams"): `{"mode":"password","password":"..."}` or `{"mode":"oidc","provider":"<slug>","allow":["a@b.com","@b.com"]}`. `{"mode":"none"}` asks for a public tunnel; without `auth` the domain's policy or the account's preferred one applies.
 
 ## Access policies (visitor side, enforced by the edge)
 
@@ -133,7 +133,7 @@ CLI: `--route /api=8080`, `--request-header "Name: value"`, `--request-header-re
 
 Client-side only: no protocol or server change, so shares work with every server.
 
-* `tund serve <file|folder>` binds an ordinary `http` tunnel whose `local_addr` is the fixed label `http://file-share`: stored and shown like any local address, never dialed. The local path never leaves the client; the CLI shows it instead of `local_addr`. The bind always carries `auth`: `password` (at least 8 characters) or `oidc` with an allow list (`--oidc-allow '*'` sends an empty one). It sends `random: true` unless `--subdomain` or `--domain` is given, so a share never lands on the account's default static hostname; the remembered random label is kept per shared path. `--pin` needs `--subdomain` or `--domain`: a pinned random hostname would become the account's default.
+* `tund serve <file|folder>` binds an ordinary `http` tunnel whose `local_addr` is the fixed label `http://file-share`: stored and shown like any local address, never dialed. The local path never leaves the client; the CLI shows it instead of `local_addr`. The bind carries `auth`: `password` (at least 8 characters) or `oidc` with an allow list (`--oidc-allow '*'` sends an empty one). Without those flags it has no `auth`: the hostname's policy, its team's required single sign-on or the account's preferred policy applies, and the `bound.auth_mode` check below refuses to serve when that is none. It sends `random: true` unless `--subdomain` or `--domain` is given, so a share never lands on the account's default static hostname; the remembered random label is kept per shared path. `--pin` needs `--subdomain` or `--domain`: a pinned random hostname would become the account's default.
 * When `bound.auth_mode` is neither `password` nor `oidc`, the client sends `unbind` and reports the tunnel as failed instead of serving files. A team's required single sign-on replacing the password is fine.
 * Data streams are answered by an HTTP/1.1 server inside the client (`internal/fileserve`); nothing listens on a local port. Streams with a `route` are refused.
 * The handler answers only requests that passed the access policy: it requires `X-Tund-Auth` (`password` or `oidc`) on every request and refuses replays, because replays skip the policy. The edge sends them with `X-Forwarded-For: replay`, so anything but exactly one valid IP address gets 403. Pages and the upload log take the visitor's identity from each request's `X-Tund-*` headers.
@@ -236,7 +236,7 @@ A static hostname is a subdomain of the base domain pinned to an account: a `dom
 
 ### Bind resolution (server)
 
-In order:
+HTTP binds without a `hostname` or an explicit `subdomain` first follow the account's preferred address, see "Tunnel preferences". In order:
 
 1. `hostname` set → as before (custom domain, or a base subdomain treated like `subdomain`).
 2. `subdomain` set and `auto` false → explicit request, as before.
@@ -368,6 +368,19 @@ When a visitor passed an access policy, the edge adds identity headers to the re
 Values are UTF-8 with control characters removed; absent claims mean absent headers. The claims live in the (HMAC-signed) visitor cookie; at most 40 groups / 1500 bytes of group names are kept. Captured requests (inspector/API) include these headers as sent to the app.
 
 Allow lists additionally accept `group:<name>` entries (exact, case-sensitive match against the `groups` claim). Providers need the right scopes for these claims (`profile` for name/username; many IdPs need a `groups` scope or claim mapping).
+
+## Tunnel preferences (migration 0025)
+
+`tunnel_preferences` holds, per account, what **HTTP** binds get when the client names no hostname or no `auth`. No row means `address = 'static'`, `auth_mode = 'none'`. Clients need no support for it.
+
+* `address`: `static` (the steps under "Bind resolution"), `random` (skip the default static hostname and auto-pinning; with `pool` it counts as `static`), or `domain` with `hostname`: a custom domain of the account, any hostname of its teams, a name under one of their wildcards, or a wildcard `*.parent` itself.
+* `domain` goes through the checks of an explicit `hostname` on every bind (membership, verification, approval, plan). If one fails, the bind fails ("your preferred domain … can't be used"); it never falls back to the base domain. `hostname` is text on purpose, so it survives the domain row.
+  * `*.parent`: the remembered label (`subdomain` with `auto`) if free, else random labels. A label that has a domain row of its own is skipped. `pool` is refused.
+  * A name under a wildcard: that name; while it is in use, or with `random: true`, a label next to it as above.
+  * A single host: that host, and an error while it is in use. With `random: true` the bind gets a random name under the base domain.
+  * `bound.static` is true on the preferred hostname itself, so clients don't remember its label.
+* `auth_mode`, `auth_password_hash`, `auth_oidc_*`: as on `domains`. Order: the team's required single sign-on, then the client's `auth` (`{"mode":"none"}` = `--public`), then the domain's policy unless it is `none`, then this one. A provider that was deleted, or whose team the account left, fails closed.
+* The dashboard (Domains → *Preferred address and sign-in*) sends `tund_config {"kind":"preferences","id":"<user id>"}`; the server then recomputes the policy of the account's live tunnels. Their hostnames don't change.
 
 ## Inactive accounts (migration 0023)
 

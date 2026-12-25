@@ -185,6 +185,7 @@ tund serve ~/inbox --upload --password s3cret-share    # visitors can also uploa
 tund serve ./photos --oidc google --oidc-allow @example.com
 tund serve ./team --oidc acme/okta --oidc-allow '*'    # anyone who can sign in to acme/okta
 tund serve ./share --subdomain files --pin --password s3cret-share   # keep https://files.<base>
+tund serve ./share                                     # with the sign-in you prefer in the dashboard
 ```
 
 ```
@@ -195,7 +196,7 @@ Forwarding  https://quiet-heron-2817.on.tund.io → ~/inbox  [upload]  [password
 14:05:12  ↑ saved   /report (1).pdf · 2.4 MB · 203.0.113.7 · report.pdf was taken
 ```
 
-Without `--password` or `--oidc`, tund doesn't start and suggests the command again with a freshly generated password. Passwords need at least 8 characters, and `--oidc` needs `--oidc-allow` (`'*'` admits anyone who can sign in to the provider). A share gets a random hostname that tund remembers for its path, never your default static hostname; `--subdomain` or `--domain` picks a fixed one, and `--pin` (only with one of them) keeps it as a static hostname of your account.
+Without `--password` or `--oidc`, the dashboard decides: the access settings of the hostname, the single sign-on its team requires, or your [preferred sign-in](#preferred-address-and-sign-in). If there is none, tund refuses to share and suggests the command again with a freshly generated password. Passwords need at least 8 characters, and `--oidc` needs `--oidc-allow` (`'*'` admits anyone who can sign in to the provider). A share gets a random hostname that tund remembers for its path, never your default static hostname; `--subdomain` or `--domain` picks a fixed one, and `--pin` (only with one of them) keeps it as a static hostname of your account.
 
 * **Visitors** open folders, view images, PDFs, audio, video and text in the browser, and download files; a single file gets a download page. The pages show who is signed in, with *Sign out*.
 * **Uploads** are off unless you pass `--upload` (folders only). Visitors can then add files to the folder and its subfolders by drag and drop, the file picker or curl. A taken name gets a number (`report (1).pdf`): nothing is ever replaced, deleted or renamed, and no folders are created. Every upload shows up in your terminal with the sender's email or IP address.
@@ -311,6 +312,15 @@ Teams share OIDC providers and domains between accounts. Create one under *Teams
 ## Static hostnames
 
 A static hostname is a name on the hosted domain (`myapp.on.tund.io`) pinned to your account, so nobody else can take it and your URL never changes. Every account gets one automatically on its first `tund http`. Claim more with `--pin` or in the dashboard under *Domains* (pick a name or a random one), mark one as the default, or pin the hostname of a running tunnel from *Tunnels*. Each static hostname can carry its own access policy (password or OIDC). Set `TUND_AUTO_PIN=false` to turn off the automatic first hostname.
+
+## Preferred address and sign-in
+
+Under *Domains → Preferred address and sign-in* you choose what your HTTP tunnels use when the command names nothing else, so `tund http 3000` and `tund serve ./folder` are enough:
+
+* **Address**: your default static hostname (the default), a random name, or a custom domain of yours or a hostname of one of your teams. Under a wildcard like `*.dev.company.com` the name is random (tund remembers it per port or folder) or a fixed one you pick. While the fixed name is taken, further tunnels get a random name next to it. Shared folders and `--random` always get a random name, under the wildcard if you prefer one.
+* **Sign-in**: public, a password, or single sign-on with one of your or your teams' providers. It applies to hostnames without access settings of their own; changing it also changes running tunnels.
+
+`--subdomain`, `--domain`, `--password` and `--oidc` override this, and `--public` (in `tund.yml`: `auth: {public: true}`) opens a tunnel without a sign-in. A team's required single sign-on always applies. If the preferred domain can't be used, for example because you left the team, the tunnel doesn't start instead of moving to a hostname without its protection.
 
 ## Custom domains
 
